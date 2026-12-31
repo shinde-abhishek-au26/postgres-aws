@@ -9,9 +9,8 @@ const port = process.env.PORT || 3000
 
 app.get("/health", async (req: Request, res: Response) => {
     try {
-        const result = await prisma.$queryRaw`SELECT 1`;
-        console.log("Resyut", result)
-        res.json({ status: "ok", database: "connected" });
+        await prisma.$queryRaw`SELECT 1`;
+        res.json({ status: "ok", database: "Database health status is good" });
     } catch (error) {
         console.error("Health check failed:", error);
         res.status(500).json({ status: "error", database: "disconnected" })
