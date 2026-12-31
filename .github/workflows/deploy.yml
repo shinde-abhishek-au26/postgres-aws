@@ -1,0 +1,71 @@
+name: CI/CD Deploy to EC2
+
+# Jaise hi tum main branch par push karoge, robot khud start hoga. 
+# workflow_dispatch se tum GitHub ke Actions tab par button dabakar manually bhi run kar sakte ho
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# concurrency --> same branch par ek saath multiple run nahi honge::
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  # Job 1: CI (Code check karna — galti hui to yahin ruk jaayega)
+  # Each job has id which is ci here. inside each job we have steps --> name of the step --> uses 
+  ci:
+    name: CI - Check Code
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+  # Job 2: CD (Sirf CI pass hone ke baad EC2 par deploy hoga)
+  deploy:
+    name: CD - Deploy to EC2
+    needs: ci  # deploy job tabhi chalegi jab ci job green tick ke saath pass ho
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy over SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" 'bash -s' << 'EOF'
+            set -e
+            export PATH="$PATH:/usr/local/bin"
+            cd ~/postgres-aws
+            git pull origin main
+            npm ci
+            npx prisma generate
+            npx prisma migrate deploy
+            pm2 restart todo-api
+            pm2 status
+          EOF
